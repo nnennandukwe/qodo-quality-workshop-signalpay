@@ -19,6 +19,10 @@ class Payment(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+# PAY-010: capture is authorized -> captured. Every other current status is a
+# rejected transition, not a silent re-capture.
+CAPTURABLE_STATUS = "authorized"
+
 INITIAL_PAYMENTS: dict[str, dict[str, Any]] = {
     "pay_1001": {
         "paymentId": "pay_1001",
@@ -110,6 +114,15 @@ def capture_payment(
         return idempotency_results[result_key]
 
     payment = payments[payment_id]
+    # Runs after the exact-key replay above, so a retry still returns its original
+    # response, and before any mutation, so a rejected transition emits no event
+    # and stores no idempotency result.
+    if payment["status"] != CAPTURABLE_STATUS:
+        raise HTTPException(
+            status_code=409,
+            detail=f"payment status {payment['status']} cannot begin a capture",
+        )
+
     payment["status"] = "captured"
 
     event = build_payment_event(
